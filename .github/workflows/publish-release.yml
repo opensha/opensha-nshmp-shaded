@@ -15,6 +15,7 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: maven-central-staging
     steps:
       # 1. Checkout the specific tag provided in the input
       - uses: actions/checkout@v4
