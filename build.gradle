@@ -2,10 +2,14 @@ plugins {
     id 'java'
     id 'application'
     id 'maven-publish'
+    id 'com.vanniktech.maven.publish.base' version '0.37.0'
 }
 
 group = 'org.opensha'
-version = "${nshmpVersion}-opensha.${transformRevision}"
+// releaseVersion is supplied by the publish-release GitHub Actions workflow
+// (-PreleaseVersion=...); local builds fall back to the gradle.properties-derived
+// version. Its presence also gates Maven Central + GPG signing (see mavenPublishing).
+version = findProperty('releaseVersion') ?: "${nshmpVersion}-opensha.${transformRevision}"
 
 java {
     toolchain {
@@ -300,7 +304,9 @@ def addPomDependency = { MavenPom pom, String dependencyGroup, String dependency
     }
 }
 
-// Draft publication metadata only. Do not run publish tasks during local testing.
+// Publication metadata for the two shaded artifacts. Local testing uses the
+// 'localTest' repository below (unsigned); Maven Central publishing is gated on
+// releaseVersion (see mavenPublishing block) so local runs stay keyless.
 publishing {
     publications {
         openshaNshmpGmm(MavenPublication) {
@@ -361,4 +367,22 @@ tasks.register('publishToLocalTestMaven') {
     group = 'publishing'
     description = 'Publishes transformed binary, source, and Javadoc jars to build/local-maven for local consumer testing.'
     dependsOn 'publishAllPublicationsToLocalTestRepository'
+}
+
+/*
+ * Maven Central publishing (staging, manual release). Mirrors MPJTaskCalculator.
+ *
+ * The base plugin (com.vanniktech.maven.publish.base) does not auto-create a
+ * publication, so the two custom shaded-jar publications above are the only ones
+ * published. Only enabled when releaseVersion is set (i.e. the publish-release
+ * GitHub Actions workflow), so that local 'publishToLocalTestMaven' remains
+ * unsigned and keyless. publishToMavenCentral(false) uploads to the Central
+ * Portal STAGING area; you then Close + Publish manually at
+ * https://central.sonatype.com/publishing/deployments.
+ */
+mavenPublishing {
+    if (findProperty('releaseVersion') != null) {
+        publishToMavenCentral(false)   // automaticRelease = false → staging
+        signAllPublications()           // in-memory GPG signing of both publications
+    }
 }

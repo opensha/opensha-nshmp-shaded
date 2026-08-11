@@ -2,6 +2,10 @@
 
 This project builds shaded/ASM-transformed versions of [nshmp-lib](https://code.usgs.gov/ghsc/nshmp/nshmp-lib) (and the smaller `nshmp-gmm` subset) for use in OpenSHA projects. This removes confusion between similarly-named classes between the two projects (many `nshmp-lib` classes were originally copied and modified from OpenSHA).
 
+## Requirements
+
+The published shaded artifacts require **Java 21 or later** at runtime. The shaded bytecode level is inherited from the upstream `nshmp` jars (currently Java 21) and is preserved unchanged by the ASM relocation — the transformer renames and relocates classes but does not recompile them, so there is no `--release` lever to lower the published bytecode. Building also requires Java 21 (the Gradle toolchain is set to 21, and Gradle 9 itself requires Java 17+ to run).
+
 The shading affects every class under the `gov.usgs.earthquake.nshmp` package:
 
 ```text
@@ -49,14 +53,43 @@ upstream ghsc:nshmp-lib:<nshmpVersion>
     -> org.opensha:opensha-nshmp-lib:<nshmpVersion>-opensha.<transformRevision>
 ```
 
-The current Gradle `maven-publish` block is draft metadata for that future publishing workflow. It is present so the artifact identity is explicit, but publishing is not yet part of ordinary local builds. Those artifacts will be available at:
+Both shaded artifacts are published to the [Maven Central Repository](https://central.sonatype.com/) under the `org.opensha` namespace:
 
 ```text
 org.opensha:opensha-nshmp-gmm:<version>
 org.opensha:opensha-nshmp-lib:<version>
 ```
 
-The publication block attaches the transformed binary jars, transformed source jars, and generated Javadoc jars. It also defines the shared POM metadata used by both the local file-based Maven test repository and any future remote Maven repository. The current metadata uses `org.opensha` coordinates, points to the `opensha-nshmp-shaded` project URL, identifies OpenSHA contributors as the placeholder developer entry, and declares the upstream NSHMP public-domain/CC0 license.
+Gradle (Groovy DSL):
+
+```groovy
+implementation 'org.opensha:opensha-nshmp-gmm:1.8.4-opensha.1'
+implementation 'org.opensha:opensha-nshmp-lib:1.8.4-opensha.1'
+```
+
+Gradle (Kotlin DSL):
+
+```kotlin
+implementation("org.opensha:opensha-nshmp-gmm:1.8.4-opensha.1")
+implementation("org.opensha:opensha-nshmp-lib:1.8.4-opensha.1")
+```
+
+Maven:
+
+```xml
+<dependency>
+    <groupId>org.opensha</groupId>
+    <artifactId>opensha-nshmp-gmm</artifactId>
+    <version>1.8.4-opensha.1</version>
+</dependency>
+<dependency>
+    <groupId>org.opensha</groupId>
+    <artifactId>opensha-nshmp-lib</artifactId>
+    <version>1.8.4-opensha.1</version>
+</dependency>
+```
+
+The publication block attaches the transformed binary jars, transformed source jars, and generated Javadoc jars. It defines the shared POM metadata used by both the local file-based Maven test repository and Maven Central publishing. The metadata uses `org.opensha` coordinates, points to the `opensha-nshmp-shaded` project URL, identifies OpenSHA contributors as the placeholder developer entry, and declares the upstream NSHMP public-domain/CC0 license.
 
 Dependency metadata is deliberately limited to the external runtime libraries that the shaded artifacts still reference. `opensha-nshmp-gmm` declares Guava; `opensha-nshmp-lib` declares Guava and Gson. The shaded artifacts must not declare dependencies on the original unshaded `ghsc:nshmp-gmm` or `ghsc:nshmp-lib` artifacts.
 
@@ -64,7 +97,7 @@ The transformed binary and source jars include copies of the upstream `nshmp-lib
 
 `check` validates that the Guava and Gson versions configured for the shaded `opensha-nshmp-lib` POM still match the upstream `nshmp-lib` POM. This is intended to catch dependency metadata changes when upgrading `nshmpVersion`. The `opensha-nshmp-gmm` POM intentionally declares Guava even though the upstream `nshmp-gmm` POM is empty, because the GMM artifact bytecode directly references Guava classes.
 
-_TODO: Repository selection, signing, release credentials, and final release workflow should be completed as part of the OpenSHA publishing workflow before any real publication. Do not run publish tasks unless you are intentionally testing or completing that publishing workflow._
+See [Publishing workflow](#publishing-workflow) for how the shaded artifacts are published to Maven Central.
 
 ## Transformer Behavior
 
@@ -175,7 +208,39 @@ org.opensha:opensha-nshmp-gmm:1.8.4-opensha.1
 org.opensha:opensha-nshmp-lib:1.8.4-opensha.1
 ```
 
-This is the preferred local test workflow when you want Gradle and IDE tooling to discover the transformed `-sources.jar` files before the artifacts are published to a remote Maven repository.
+This is the preferred local test workflow when you want Gradle and IDE tooling to discover the transformed `-sources.jar` files. It publishes unsigned artifacts to the local file repository only; GPG signing and Maven Central publishing are gated on `releaseVersion` and do not run here. See [Publishing workflow](#publishing-workflow) for the remote release path.
+
+## Publishing workflow
+
+Releases are published to the Maven Central Repository **staging** area by the `publish-release` GitHub Actions workflow, then released to Maven Central via the [Central Portal](https://central.sonatype.com). Releases go out under the `org.opensha` namespace. The setup mirrors the `MPJTaskCalculator` publish workflow.
+
+### Prerequisites (one-time)
+* **Maven Central account** with the `org.opensha` namespace verified, and a **user token** (central.sonatype.com → Profile → User Token).
+* **A GPG signing key**, with its public key published to a keyserver (Maven Central validates artifact signatures against keyservers):
+  ```
+  gpg --list-secret-keys --keyid-format long        # note the key ID
+  gpg --keyserver keys.openpgp.org --send-keys <keyId>
+  gpg --keyserver keyserver.ubuntu.com --send-keys <keyId>
+  ```
+* Export the armored private key (paste this into the `GPG_KEY_CONTENTS` secret):
+  ```
+  gpg --export-secret-keys --armor <keyId>
+  ```
+* Add the following **repository secrets** (repo → Settings → Secrets and variables → Actions):
+  | Secret | Value |
+  | --- | --- |
+  | `MAVEN_CENTRAL_USERNAME` | Maven Central user token username |
+  | `MAVEN_CENTRAL_PASSWORD` | Maven Central user token password |
+  | `GPG_KEY_CONTENTS` | Armored GPG private key from the export above |
+  | `SIGNING_KEY_ID` | Last 8 hex chars of the GPG key ID |
+  | `SIGNING_PASSWORD` | GPG key passphrase |
+
+### Publishing a release
+1. Tag the release on GitHub (e.g. `v1.8.4-opensha.1`).
+2. Invoke the `publish-release` workflow, passing the version tag. This builds and GPG-signs the transformed binary, source, and Javadoc jars and uploads them to the Maven Central staging area. The artifacts are not released automatically.
+3. Review the staged deployment at https://central.sonatype.com/publishing/deployments, then **Publish** it (this runs Central's validation checks). Both `org.opensha:opensha-nshmp-gmm` and `org.opensha:opensha-nshmp-lib` propagate to Maven Central within ~30 minutes to a few hours.
+
+> The `releaseVersion` project property injected by the workflow both sets the published version and gates the `publishToMavenCentral` + `signAllPublications` configuration in `build.gradle`, so ordinary local builds and `publishToLocalTestMaven` remain unsigned and keyless.
 
 ## Validation
 
