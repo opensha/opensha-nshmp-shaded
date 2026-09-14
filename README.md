@@ -237,7 +237,7 @@ Releases are published to the Maven Central Repository **staging** area by the `
 
 ### Publishing a release
 1. Tag the release on GitHub (e.g. `v1.8.4-opensha.1`).
-2. Invoke the `publish-release` workflow, passing the version tag. This builds and GPG-signs the transformed binary, source, and Javadoc jars and uploads them to the Maven Central staging area. The artifacts are not released automatically.
+2. Invoke the `publish-release` workflow, passing the version tag. Go to [the workflow page here](https://github.com/opensha/opensha-nshmp-shaded/actions/workflows/publish-release.yml) (or click on its name in the left sidebar of the Actions tab, do not click on a prior run). This builds and GPG-signs the transformed binary, source, and Javadoc jars and uploads them to the Maven Central staging area. The artifacts are not released automatically.
 3. Review the staged deployment at https://central.sonatype.com/publishing/deployments, then **Publish** it (this runs Central's validation checks). Both `org.opensha:opensha-nshmp-gmm` and `org.opensha:opensha-nshmp-lib` propagate to Maven Central within ~30 minutes to a few hours.
 
 > The `releaseVersion` project property injected by the workflow both sets the published version and gates the `publishToMavenCentral` + `signAllPublications` configuration in `build.gradle`, so ordinary local builds and `publishToLocalTestMaven` remain unsigned and keyless.
